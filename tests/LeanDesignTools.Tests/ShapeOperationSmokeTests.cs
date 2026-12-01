@@ -14,6 +14,7 @@ internal static class ShapeOperationSmokeTests
         TestSelectionVectorAndStyleBrush();
         TestStyleBrushInteraction();
         TestPaneDisposal();
+        TestImageOutputSize();
         TestSnapTextAndMargins();
         TestSplitAndCombine();
         Console.WriteLine("Shape operation smoke tests passed.");
@@ -166,6 +167,21 @@ internal static class ShapeOperationSmokeTests
             Invoke(pane, "ToggleSnapshotMode");
             f.App.Select(f.B); Invoke(pane, "ActivateStyleBrush", fill, StylePart.Fill, false);
             Equal(f.B.Fill.ForeColor.RGB, 0x123456, "snapshot fill brush");
+        }
+    }
+
+    private static void TestImageOutputSize()
+    {
+        var size = SelectionImageExporter.OutputSize(2000, 400, 250);
+        Equal(size.Width, 2000, "image output width");
+        Equal(size.Height, 1250, "image output proportional height");
+        Equal(SelectionImageExporter.OutputSize(1, 400, 10).Height, 1, "image height minimum pixel");
+        foreach (var input in new[] { new[] { 0, 400, 250 }, new[] { 8193, 400, 250 }, new[] { 2000, 0, 1 }, new[] { 8000, 1, 8000 } })
+        {
+            var rejected = false;
+            try { SelectionImageExporter.OutputSize(input[0], input[1], input[2]); }
+            catch (InvalidOperationException) { rejected = true; }
+            True(rejected, "unsafe image size rejected");
         }
     }
 

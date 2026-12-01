@@ -14,7 +14,7 @@ namespace LeanDesignTools
         StyleCapture, StyleWidth, StyleHeight, StylePosition, StyleCorner, StyleFont, StyleFill, StyleLine,
         SnapLeft, SnapRight, SnapUp, SnapDown,
         RotateLeft, RotateRight, FlipH, FlipV,
-        SplitParagraph, CombineParagraph, SplitLine, CombineLine, ClearText, ClearMargins, ResetMargins
+        SplitParagraph, CombineParagraph, SplitLine, CombineLine, ClearText, ClearMargins, ResetMargins, ExportImage
     }
 
     internal sealed class ToolButton : Button
@@ -89,6 +89,13 @@ namespace LeanDesignTools
         {
             switch (Icon)
             {
+                case IconKind.ExportImage:
+                    g.DrawRectangle(p, r.X + 1, r.Y + 1, 11, 10);
+                    g.DrawLines(p, new[] { new Point(r.X + 2, r.Y + 9), new Point(r.X + 5, r.Y + 5), new Point(r.X + 9, r.Y + 9) });
+                    g.DrawLine(p, r.X + 14, r.Y + 7, r.X + 14, r.Y + 14);
+                    g.DrawLine(p, r.X + 11, r.Y + 11, r.X + 14, r.Y + 14);
+                    g.DrawLine(p, r.X + 14, r.Y + 14, r.X + 17, r.Y + 11);
+                    break;
                 case IconKind.AlignLeft: DrawAlignH(g, p, r, 0); break;
                 case IconKind.AlignCenter: DrawAlignH(g, p, r, 1); break;
                 case IconKind.AlignRight: DrawAlignH(g, p, r, 2); break;

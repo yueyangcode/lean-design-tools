@@ -169,6 +169,7 @@ namespace LeanDesignTools
                 Tool("段落合并", IconKind.CombineLine, () => ShapeOperations.CombineText(true), 2));
 
             AddObjectSizeSection();
+            AddSection("导出", Tool("导出所选对象（PNG）", IconKind.ExportImage, () => BeginInvoke(new Action(ExportSelectedImage))));
             AddSection("格式刷", 4,
                 _snapshotButton = Tool("吸取全部样式", IconKind.StyleCapture, ToggleSnapshotMode),
                 StyleTool("同宽：单击刷一次，双击连续刷", IconKind.StyleWidth, StylePart.Width),
@@ -389,6 +390,36 @@ namespace LeanDesignTools
             panel.Controls.Add(separator);
             separator.BringToFront();
             _content.Controls.Add(panel);
+        }
+
+        private void ExportSelectedImage()
+        {
+            try
+            {
+                CancelBrushModes();
+                if (ShapeOperations.SelectionCount() < 1) throw new InvalidOperationException("请先选择要导出的对象。");
+                dynamic app = PowerPoint;
+                dynamic range = app.ActiveWindow.Selection.ShapeRange;
+                dynamic presentation = app.ActivePresentation;
+                using (var dialog = new Form { Text = "导出所选对象", ClientSize = new Size(280, 104),
+                    FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterScreen,
+                    MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, Font = Font })
+                using (var save = new SaveFileDialog { Filter = "PNG 图片 (*.png)|*.png", DefaultExt = "png",
+                    AddExtension = true, OverwritePrompt = true, FileName = "所选对象.png", Title = "保存所选对象" })
+                {
+                    var label = new Label { Text = "图片宽度（px）", AutoSize = true, Location = new Point(14, 18) };
+                    var width = new NumericUpDown { Minimum = 1, Maximum = 8192, Value = 2000,
+                        Location = new Point(144, 14), Width = 116, AccessibleName = "导出宽度（像素）" };
+                    var ok = new Button { Text = "保存…", DialogResult = DialogResult.OK, Location = new Point(96, 62), Width = 78 };
+                    var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Location = new Point(182, 62), Width = 78 };
+                    dialog.Controls.AddRange(new Control[] { label, width, ok, cancel });
+                    dialog.AcceptButton = ok;
+                    dialog.CancelButton = cancel;
+                    if (dialog.ShowDialog(this) != DialogResult.OK || save.ShowDialog(this) != DialogResult.OK) return;
+                    SelectionImageExporter.Export(range, presentation, save.FileName, (int)width.Value);
+                }
+            }
+            catch (Exception ex) { ShowError("导出图片失败", ex); }
         }
 
         private void AddObjectSizeSection()
