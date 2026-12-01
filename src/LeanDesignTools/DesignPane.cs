@@ -169,7 +169,6 @@ namespace LeanDesignTools
                 Tool("段落合并", IconKind.CombineLine, () => ShapeOperations.CombineText(true), 2));
 
             AddObjectSizeSection();
-            AddSection("导出", Tool("导出所选对象（PNG）", IconKind.ExportImage, () => BeginInvoke(new Action(ExportSelectedImage))));
             AddSection("格式刷", 4,
                 _snapshotButton = Tool("吸取全部样式", IconKind.StyleCapture, ToggleSnapshotMode),
                 StyleTool("同宽：单击刷一次，双击连续刷", IconKind.StyleWidth, StylePart.Width),
@@ -181,6 +180,7 @@ namespace LeanDesignTools
                 StyleTool("仅刷边框：单击刷一次，双击连续刷", IconKind.StyleLine, StylePart.Line));
             AddTextBoxSection();
             AddMarginSection();
+            AddSection("导出", Tool("导出所选对象（PNG）", IconKind.ExportImage, () => BeginInvoke(new Action(ExportSelectedImage))));
         }
 
         private void BeginPage(string title)
