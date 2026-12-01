@@ -2,6 +2,14 @@
 
 验证环境：Windows、64 位 PowerPoint LTSC 2024、.NET Framework 4.8，2026-11-17。
 
+## v0.1.4 重复侧栏修复（2026-12-01）
+
+- 在旧版真实 PowerPoint 复现：新建文稿首次保存后切换文稿再返回，窗口内出现多个“设计工具”侧栏。文件路径作为缓存键会在保存/另存为后变化；创建过程与 Ribbon 读取回调也可能重复进入。
+- 使用强类型 `DocumentWindow.HWND` 获取文稿窗口，再由 `GetAncestor(GA_ROOT)` 定位实际 Office 宿主窗口；不再按文件路径或文稿 COM 对象识别侧栏。
+- 创建过程中阻止重复进入；Ribbon `getPressed` 仅读取状态，不创建侧栏；创建失败先删除半成品，控件销毁和加载项退出时清理对应缓存/窗格。
+- `tests/PowerPointPaneSmoke.ps1` 连续运行两轮。每轮 13 次原生辅助功能树检查覆盖新建、首次保存、另存为、A/B 三轮往返切换、同文稿双窗口、关闭第二窗口、关闭其他文稿。两轮之间关闭全部测试文稿但保留 PowerPoint 进程，下一轮再次新建仍只有一个侧栏。
+- 全部 26 次检查均恰好一个侧栏；完整构建与已有冒烟测试通过，安装包退出码为 0。测试仅操作临时文稿，未修改用户文稿。
+
 ## v0.1.2 生命周期修复（2026-11-23）
 
 - 从现场异常对话框读取堆栈：`Timer.OnTick → DesignPane.UpdateButtonStates → CentimeterBox.Available → TextBoxBase.ReadOnly → ObjectDisposedException`。

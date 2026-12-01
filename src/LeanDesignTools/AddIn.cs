@@ -14,7 +14,8 @@ namespace LeanDesignTools
     [ClassInterface(ClassInterfaceType.AutoDual)]
     public sealed class AddIn : IDTExtensibility2, Office.IRibbonExtensibility, Office.ICustomTaskPaneConsumer
     {
-        private readonly Dictionary<string, Office.CustomTaskPane> _taskPanes = new Dictionary<string, Office.CustomTaskPane>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<long, Office.CustomTaskPane> _taskPanes = new Dictionary<long, Office.CustomTaskPane>();
+        private bool _creatingPane;
         private PowerPoint.Application _powerPoint;
         private Office.ICTPFactory _ctpFactory;
         private Office.IRibbonUI _ribbon;
@@ -65,13 +66,7 @@ namespace LeanDesignTools
         {
             try
             {
-                var key = ActiveWindowKey();
-                var pane = GetPane(key, false);
-                if (pane == null && ReadPaneVisible())
-                {
-                    SetPaneVisible(true);
-                    pane = GetPane(key, false);
-                }
+                var pane = GetPane(ActiveWindow(), false);
                 return pane != null && pane.Visible;
             }
             catch { return false; }
@@ -81,12 +76,14 @@ namespace LeanDesignTools
         {
             try
             {
-                var pane = GetPane(ActiveWindowKey(), false);
+                var pane = GetPane(ActiveWindow(), false);
                 if (pane != null) SavePaneVisible(pane.Visible);
             }
             catch { }
             try { if (_powerPoint != null) _powerPoint.WindowActivate -= OnWindowActivate; }
             catch { }
+            foreach (var pane in new List<Office.CustomTaskPane>(_taskPanes.Values))
+                try { pane.Delete(); } catch { }
             _taskPanes.Clear();
             _powerPoint = null;
             _ctpFactory = null;
@@ -101,52 +98,70 @@ namespace LeanDesignTools
         private void OnWindowActivate(PowerPoint.Presentation presentation, PowerPoint.DocumentWindow window)
         {
             if (_ctpFactory == null || !ReadPaneVisible()) return;
-            try { SetPaneVisible(true); }
+            try { SetPaneVisible(true, window); }
             catch { }
         }
 
-        private void SetPaneVisible(bool visible)
+        private void SetPaneVisible(bool visible, PowerPoint.DocumentWindow window = null)
         {
-            var key = ActiveWindowKey();
-            var pane = GetPane(key, visible);
-            if (pane != null)
-            {
-                try { pane.Visible = visible; }
-                catch
-                {
-                    _taskPanes.Remove(key);
-                    if (!visible) return;
-                    pane = GetPane(key, true);
-                    pane.Visible = true;
-                }
-            }
+            var pane = GetPane(window ?? ActiveWindow(), visible);
+            if (pane != null) pane.Visible = visible;
             _ribbon?.InvalidateControl("LeanDesignToolsToggle");
         }
 
-        private Office.CustomTaskPane GetPane(string key, bool create)
+        private Office.CustomTaskPane GetPane(PowerPoint.DocumentWindow window, bool create)
         {
-            if (_taskPanes.TryGetValue(key, out var pane))
-            {
-                try { var visible = pane.Visible; return pane; }
-                catch { _taskPanes.Remove(key); }
-            }
-            if (!create) return null;
+            var key = WindowKey(window);
+            if (_taskPanes.TryGetValue(key, out var existing)) return existing;
+            if (!create || _creatingPane) return null;
             if (_ctpFactory == null) throw new InvalidOperationException("PowerPoint 尚未提供任务窗格服务。");
 
-            // Keep the visible title while avoiding a task-pane identity collision with iSlide.
-            pane = _ctpFactory.CreateCTP("LeanDesignTools.Pane", "设计工具\u200B", DesignPane.PowerPoint.ActiveWindow);
-            pane.DockPosition = Office.MsoCTPDockPosition.msoCTPDockPositionRight;
-            pane.Width = 205;
-            _taskPanes[key] = pane;
-            return pane;
+            _creatingPane = true;
+            Office.CustomTaskPane pane = null;
+            try
+            {
+                // CreateCTP may re-enter ribbon/window callbacks before it returns.
+                pane = _ctpFactory.CreateCTP("LeanDesignTools.Pane", "设计工具\u200B", window);
+                _taskPanes[key] = pane;
+                if (pane.ContentControl is DesignPane control)
+                    control.Disposed += (s, e) =>
+                    {
+                        if (_taskPanes.TryGetValue(key, out var current) && ReferenceEquals(current, pane))
+                        {
+                            _taskPanes.Remove(key);
+                            try { pane.Delete(); } catch { }
+                        }
+                    };
+                pane.DockPosition = Office.MsoCTPDockPosition.msoCTPDockPositionRight;
+                pane.Width = 205;
+                return pane;
+            }
+            catch
+            {
+                // Delete partial creations before allowing a later retry.
+                try { pane?.Delete(); } catch { }
+                _taskPanes.Remove(key);
+                throw;
+            }
+            finally { _creatingPane = false; }
         }
 
-        private static string ActiveWindowKey()
+        private PowerPoint.DocumentWindow ActiveWindow()
         {
-            var window = DesignPane.PowerPoint?.ActiveWindow as PowerPoint.DocumentWindow;
+            var window = _powerPoint?.ActiveWindow;
             if (window == null) throw new InvalidOperationException("PowerPoint 当前没有活动窗口。");
-            // shortcut: one PowerPoint window per presentation, use a stable native window ID if multi-view support is added.
-            return window.Presentation.FullName;
+            return window;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+
+        private static long WindowKey(PowerPoint.DocumentWindow window)
+        {
+            // The outer Office window survives Save As and replacement of its last document.
+            var root = GetAncestor(new IntPtr(window.HWND), 2);
+            if (root == IntPtr.Zero) throw new InvalidOperationException("PowerPoint 窗口尚未就绪。");
+            return root.ToInt64();
         }
 
         private static bool ReadPaneVisible()
