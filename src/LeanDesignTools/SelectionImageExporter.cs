@@ -8,42 +8,52 @@ namespace LeanDesignTools
 {
     public static class SelectionImageExporter
     {
-        public static Size OutputSize(int width, int nativeWidth, int nativeHeight)
+        public static Size OutputSize(double widthPoints, double heightPoints, int dpi)
         {
-            if (width < 1 || width > 8192 || nativeWidth < 1 || nativeHeight < 1)
-                throw new InvalidOperationException("图片宽度需为 1–8192 像素。");
-            var height = Math.Max(1d, Math.Round((double)width * nativeHeight / nativeWidth));
-            if (height > 8192 || width * height > 32000000)
-                throw new InvalidOperationException("导出图片过大，请减小像素宽度。");
-            return new Size(width, (int)height);
+            if (dpi < 1 || dpi > 2400 || double.IsNaN(widthPoints) || double.IsNaN(heightPoints) ||
+                widthPoints < 0 || heightPoints < 0 || (widthPoints == 0 && heightPoints == 0))
+                throw new InvalidOperationException("请设置 1–2400 DPI，并选择有效对象。");
+            var width = Math.Max(1d, Math.Round(widthPoints * dpi / 72d, MidpointRounding.AwayFromZero));
+            var height = Math.Max(1d, Math.Round(heightPoints * dpi / 72d, MidpointRounding.AwayFromZero));
+            if (width > 8192 || height > 8192 || width * height > 32000000)
+                throw new InvalidOperationException("图片过大，请降低 DPI（单边最多 8192 px，总计最多 3200 万像素）。");
+            return new Size((int)width, (int)height);
         }
 
-        public static void Export(dynamic range, dynamic presentation, string path, int width)
+        public static SizeF SelectionSize(dynamic range, dynamic presentation)
         {
             if ((int)range.Count < 1) throw new InvalidOperationException("请先选择要导出的对象。");
-            if (width < 1 || width > 8192) throw new InvalidOperationException("图片宽度需为 1–8192 像素。");
+            var temporary = Path.Combine(Path.GetTempPath(), "LeanDesignTools-bounds-" + Guid.NewGuid().ToString("N") + ".png");
+            try
+            {
+                // Measure the native visual crop, including effects and rotated group contents.
+                float slideWidth = presentation.PageSetup.SlideWidth;
+                float slideHeight = presentation.PageSetup.SlideHeight;
+                range.Export(temporary, 2, Math.Max(1, (int)Math.Ceiling(slideWidth * 300d / 96)),
+                    Math.Max(1, (int)Math.Ceiling(slideHeight * 300d / 96)), 1);
+                using (var image = Image.FromFile(temporary))
+                    return new SizeF(image.Width * 72f / 300, image.Height * 72f / 300);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+
+        public static void Export(dynamic range, dynamic presentation, string path, int dpi)
+        {
+            SizeF bounds = SelectionSize(range, presentation);
+            var output = OutputSize(bounds.Width, bounds.Height, dpi);
             float slideWidth = presentation.PageSetup.SlideWidth;
             float slideHeight = presentation.PageSetup.SlideHeight;
             var temporary = Path.Combine(Path.GetTempPath(), "LeanDesignTools-" + Guid.NewGuid().ToString("N") + ".png");
             try
             {
-                var baseWidth = Math.Max(1, (int)Math.Round(slideWidth));
-                var baseHeight = Math.Max(1, (int)Math.Round(slideHeight));
-                // Native export preserves multi-selection layout and effects; its scale is relative to the slide.
-                range.Export(temporary, 2, baseWidth, baseHeight, 1);
-                double factor;
+                // PowerPoint's shape export scale is relative to the slide, with a 96 DPI baseline.
+                range.Export(temporary, 2, Math.Max(1, (int)Math.Ceiling(slideWidth * dpi / 96d)),
+                    Math.Max(1, (int)Math.Ceiling(slideHeight * dpi / 96d)), 1);
                 using (var native = Image.FromFile(temporary))
                 {
-                    OutputSize(width, native.Width, native.Height);
-                    factor = (double)width / native.Width;
-                }
-                range.Export(temporary, 2, checked((int)Math.Ceiling(baseWidth * factor)),
-                    checked((int)Math.Ceiling(baseHeight * factor)), 1);
-                using (var native = Image.FromFile(temporary))
-                {
-                    var output = OutputSize(width, native.Width, native.Height);
                     using (var image = new Bitmap(output.Width, output.Height, PixelFormat.Format32bppArgb))
                     {
+                        image.SetResolution(dpi, dpi);
                         using (var graphics = Graphics.FromImage(image))
                         {
                             graphics.CompositingMode = CompositingMode.SourceCopy;

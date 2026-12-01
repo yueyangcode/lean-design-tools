@@ -5,6 +5,6 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyDescription("A clean-room PowerPoint design task pane")]
 [assembly: AssemblyCompany("Yueyang")]
 [assembly: AssemblyProduct("Lean Design Tools")]
-[assembly: AssemblyVersion("0.1.4.0")]
-[assembly: AssemblyFileVersion("0.1.4.0")]
+[assembly: AssemblyVersion("0.1.5.0")]
+[assembly: AssemblyFileVersion("0.1.5.0")]
 [assembly: ComVisible(false)]

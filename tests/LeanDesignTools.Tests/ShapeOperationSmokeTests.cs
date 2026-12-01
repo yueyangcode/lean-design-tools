@@ -172,16 +172,27 @@ internal static class ShapeOperationSmokeTests
 
     private static void TestImageOutputSize()
     {
-        var size = SelectionImageExporter.OutputSize(2000, 400, 250);
-        Equal(size.Width, 2000, "image output width");
-        Equal(size.Height, 1250, "image output proportional height");
-        Equal(SelectionImageExporter.OutputSize(1, 400, 10).Height, 1, "image height minimum pixel");
-        foreach (var input in new[] { new[] { 0, 400, 250 }, new[] { 8193, 400, 250 }, new[] { 2000, 0, 1 }, new[] { 8000, 1, 8000 } })
+        var size = SelectionImageExporter.OutputSize(144, 72, 300);
+        Equal(size.Width, 600, "2 inch image at 300 DPI");
+        Equal(size.Height, 300, "1 inch image at 300 DPI");
+        Equal(SelectionImageExporter.OutputSize(144, 72, 600).Width, 1200, "600 DPI doubles resolution");
+        Equal(SelectionImageExporter.OutputSize(144, 0, 300).Height, 1, "horizontal line minimum pixel");
+        foreach (var input in new[] { new[] { 144, 72, 0 }, new[] { 144, 72, 2401 }, new[] { 0, 0, 300 }, new[] { 8000, 8000, 600 } })
         {
             var rejected = false;
             try { SelectionImageExporter.OutputSize(input[0], input[1], input[2]); }
             catch (InvalidOperationException) { rejected = true; }
             True(rejected, "unsafe image size rejected");
+        }
+        var dialogType = typeof(DesignPane).Assembly.GetType("LeanDesignTools.ImageExportDialog");
+        using (var dialog = (Form)Activator.CreateInstance(dialogType,
+            new object[] { new System.Drawing.SizeF(144, 72), "example.png", System.Drawing.SystemFonts.MessageBoxFont }))
+        {
+            var dpi = dialog.Controls.OfType<NumericUpDown>().Single();
+            Equal((int)dpi.Value, 300, "default DPI");
+            dpi.Value = 600;
+            True(dialog.Controls.OfType<Label>().Any(x => x.Text.Contains("1200 × 600")), "DPI updates pixel preview");
+            True(dialog.Controls.OfType<TextBox>().Single().Text == "example.png", "export path displayed");
         }
     }
 

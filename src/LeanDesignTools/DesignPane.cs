@@ -401,22 +401,12 @@ namespace LeanDesignTools
                 dynamic app = PowerPoint;
                 dynamic range = app.ActiveWindow.Selection.ShapeRange;
                 dynamic presentation = app.ActivePresentation;
-                using (var dialog = new Form { Text = "导出所选对象", ClientSize = new Size(280, 104),
-                    FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterScreen,
-                    MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, Font = Font })
-                using (var save = new SaveFileDialog { Filter = "PNG 图片 (*.png)|*.png", DefaultExt = "png",
-                    AddExtension = true, OverwritePrompt = true, FileName = "所选对象.png", Title = "保存所选对象" })
+                SizeF bounds = SelectionImageExporter.SelectionSize(range, presentation);
+                var folder = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+                using (var dialog = new ImageExportDialog(bounds, System.IO.Path.Combine(folder, "所选对象.png"), Font))
                 {
-                    var label = new Label { Text = "图片宽度（px）", AutoSize = true, Location = new Point(14, 18) };
-                    var width = new NumericUpDown { Minimum = 1, Maximum = 8192, Value = 2000,
-                        Location = new Point(144, 14), Width = 116, AccessibleName = "导出宽度（像素）" };
-                    var ok = new Button { Text = "保存…", DialogResult = DialogResult.OK, Location = new Point(96, 62), Width = 78 };
-                    var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Location = new Point(182, 62), Width = 78 };
-                    dialog.Controls.AddRange(new Control[] { label, width, ok, cancel });
-                    dialog.AcceptButton = ok;
-                    dialog.CancelButton = cancel;
-                    if (dialog.ShowDialog(this) != DialogResult.OK || save.ShowDialog(this) != DialogResult.OK) return;
-                    SelectionImageExporter.Export(range, presentation, save.FileName, (int)width.Value);
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    SelectionImageExporter.Export(range, presentation, dialog.OutputPath, dialog.Dpi);
                 }
             }
             catch (Exception ex) { ShowError("导出图片失败", ex); }
