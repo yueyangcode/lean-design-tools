@@ -14,7 +14,7 @@ namespace LeanDesignTools
         StyleCapture, StyleWidth, StyleHeight, StylePosition, StyleCorner, StyleFont, StyleFill, StyleLine,
         SnapLeft, SnapRight, SnapUp, SnapDown,
         RotateLeft, RotateRight, FlipH, FlipV,
-        SplitParagraph, CombineParagraph, SplitLine, CombineLine, ClearText, ClearMargins, ResetMargins, ExportImage
+        SplitParagraph, CombineParagraph, SplitLine, CombineLine, ClearText, ClearMargins, ResetMargins, ExportImage, ExportSlides
     }
 
     internal sealed class ToolButton : Button
@@ -71,9 +71,9 @@ namespace LeanDesignTools
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Left && e.Clicks > 1)
+            _skipClick = e.Button == MouseButtons.Left && e.Clicks > 1 && DoubleActivated != null;
+            if (_skipClick)
             {
-                _skipClick = true;
                 DoubleActivated?.Invoke(this, System.EventArgs.Empty);
             }
             base.OnMouseDown(e);
@@ -82,13 +82,20 @@ namespace LeanDesignTools
         protected override void OnClick(System.EventArgs e)
         {
             if (_skipClick) { _skipClick = false; return; }
-            base.OnClick(e);
+            if (Available || BrushActive) base.OnClick(e);
         }
 
         private void DrawIcon(Graphics g, Pen p, Brush b, Rectangle r)
         {
             switch (Icon)
             {
+                case IconKind.ExportSlides:
+                    g.DrawRectangle(p, r.X + 1, r.Y + 1, 14, 9);
+                    g.DrawLine(p, r.X + 8, r.Y + 10, r.X + 8, r.Y + 13);
+                    g.DrawLine(p, r.X + 5, r.Y + 13, r.X + 11, r.Y + 13);
+                    g.DrawLine(p, r.X + 6, r.Y + 3, r.X + 6, r.Y + 8);
+                    g.DrawRectangle(p, r.X + 6, r.Y + 3, 4, 3);
+                    break;
                 case IconKind.ExportImage:
                     g.DrawRectangle(p, r.X + 1, r.Y + 1, 11, 10);
                     g.DrawLines(p, new[] { new Point(r.X + 2, r.Y + 9), new Point(r.X + 5, r.Y + 5), new Point(r.X + 9, r.Y + 9) });

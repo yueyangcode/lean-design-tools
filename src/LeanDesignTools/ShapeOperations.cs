@@ -74,8 +74,8 @@ namespace LeanDesignTools
             for (var i = 2; i <= (int)range.Count; i++)
             {
                 dynamic item = range.Item(i);
-                if (width) item.Width = anchor.Width;
-                if (height) item.Height = anchor.Height;
+                if (width) SetIndependentDimension(item, anchor.Width, true);
+                if (height) SetIndependentDimension(item, anchor.Height, false);
             }
         }, 2);
 
@@ -87,8 +87,8 @@ namespace LeanDesignTools
                 for (var i = 1; i <= (int)range.Count; i++)
                 {
                     dynamic shape = range.Item(i);
-                    if (widthCm.HasValue) shape.Width = (float)widthCm.Value * pointsPerCentimeter;
-                    if (heightCm.HasValue) shape.Height = (float)heightCm.Value * pointsPerCentimeter;
+                    if (widthCm.HasValue) SetIndependentDimension(shape, (float)widthCm.Value * pointsPerCentimeter, true);
+                    if (heightCm.HasValue) SetIndependentDimension(shape, (float)heightCm.Value * pointsPerCentimeter, false);
                 }
             });
         }
@@ -116,8 +116,8 @@ namespace LeanDesignTools
             for (var i = 1; i <= (int)range.Count; i++)
             {
                 dynamic shape = range.Item(i);
-                if (horizontal) { shape.Left = 0f; shape.Width = slideWidth; }
-                else { shape.Top = 0f; shape.Height = slideHeight; }
+                SetIndependentDimension(shape, horizontal ? slideWidth : slideHeight, horizontal);
+                if (horizontal) shape.Left = 0f; else shape.Top = 0f;
             }
         });
 
@@ -131,10 +131,7 @@ namespace LeanDesignTools
             for (var i = 1; i <= (int)range.Count; i++) range.Item(i).Flip(horizontal ? 0 : 1);
         });
 
-        public static void ZOrder(int command) => Run((app, range) =>
-        {
-            for (var i = 1; i <= (int)range.Count; i++) range.Item(i).ZOrder(command);
-        });
+        public static void ZOrder(int command) => Run((app, range) => range.ZOrder(command));
 
         public static void Group() => Run((app, range) => range.Group(), 2);
         public static void Ungroup() => Run((app, range) => range.Ungroup());
@@ -280,7 +277,7 @@ namespace LeanDesignTools
             }
         });
 
-        public static void SetMargins(decimal leftCm, decimal rightCm, decimal topCm, decimal bottomCm)
+        public static void SetMargins(decimal? leftCm, decimal? rightCm, decimal? topCm, decimal? bottomCm)
         {
             const float pointsPerCentimeter = 28.3464567f;
             Run((app, range) =>
@@ -291,10 +288,10 @@ namespace LeanDesignTools
                     try
                     {
                         if ((int)shape.HasTextFrame == 0) continue;
-                        shape.TextFrame.MarginLeft = (float)leftCm * pointsPerCentimeter;
-                        shape.TextFrame.MarginRight = (float)rightCm * pointsPerCentimeter;
-                        shape.TextFrame.MarginTop = (float)topCm * pointsPerCentimeter;
-                        shape.TextFrame.MarginBottom = (float)bottomCm * pointsPerCentimeter;
+                        if (leftCm.HasValue) shape.TextFrame.MarginLeft = (float)leftCm.Value * pointsPerCentimeter;
+                        if (rightCm.HasValue) shape.TextFrame.MarginRight = (float)rightCm.Value * pointsPerCentimeter;
+                        if (topCm.HasValue) shape.TextFrame.MarginTop = (float)topCm.Value * pointsPerCentimeter;
+                        if (bottomCm.HasValue) shape.TextFrame.MarginBottom = (float)bottomCm.Value * pointsPerCentimeter;
                     }
                     catch { }
                 }
@@ -308,13 +305,13 @@ namespace LeanDesignTools
             string text = source.TextFrame.TextRange.Text;
             if (byParagraph)
             {
-                var parts = text.Split(new[] { "\r\n", "\r" }, StringSplitOptions.RemoveEmptyEntries);
+                var parts = text.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length < 2) throw new InvalidOperationException("文本中没有可拆分的段落。");
                 float top = source.Top;
                 foreach (var part in parts)
                 {
                     dynamic duplicate = source.Duplicate().Item(1);
-                    duplicate.TextFrame.TextRange.Text = part.TrimEnd();
+                    duplicate.TextFrame.TextRange.Text = part;
                     duplicate.TextFrame.AutoSize = 1;
                     duplicate.Left = source.Left;
                     duplicate.Top = top;
@@ -352,14 +349,16 @@ namespace LeanDesignTools
         public static void CombineText(bool withLineBreaks) => Run((app, range) =>
         {
             var items = new List<dynamic>();
-            for (var i = 1; i <= (int)range.Count; i++) items.Add(range.Item(i));
+            for (var i = 1; i <= (int)range.Count; i++)
+            {
+                dynamic shape = range.Item(i);
+                if ((int)shape.HasTextFrame != 0 && !string.IsNullOrEmpty((string)shape.TextFrame.TextRange.Text))
+                    items.Add(shape);
+            }
+            if (items.Count < 2) return;
             items = items.OrderBy(x => (float)x.Top).ThenBy(x => (float)x.Left).ToList();
             dynamic anchor = items[0];
-            var texts = items.Select(x =>
-            {
-                try { return ((string)x.TextFrame.TextRange.Text).Trim(); }
-                catch { return ""; }
-            }).Where(x => x.Length > 0);
+            var texts = items.Select(x => (string)x.TextFrame.TextRange.Text);
             anchor.TextFrame.TextRange.Text = string.Join(withLineBreaks ? "\r" : "", texts);
             for (var i = 1; i < items.Count; i++) items[i].Delete();
         }, 2);
@@ -477,9 +476,9 @@ namespace LeanDesignTools
         private static void SetIndependentDimension(dynamic shape, float value, bool width)
         {
             var locked = (int)shape.LockAspectRatio;
-            shape.LockAspectRatio = 0;
-            if (width) shape.Width = value; else shape.Height = value;
-            shape.LockAspectRatio = locked;
+            if (locked != 0) shape.LockAspectRatio = 0;
+            try { if (width) shape.Width = value; else shape.Height = value; }
+            finally { if (locked != 0) shape.LockAspectRatio = locked; }
         }
 
         private static bool SupportsCorner(dynamic shape)

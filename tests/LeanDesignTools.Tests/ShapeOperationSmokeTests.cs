@@ -13,6 +13,7 @@ internal static class ShapeOperationSmokeTests
         TestSizeDockRotateAndOrdering();
         TestSelectionVectorAndStyleBrush();
         TestStyleBrushInteraction();
+        TestEditSafety();
         TestPaneDisposal();
         TestImageOutputSize();
         TestSnapTextAndMargins();
@@ -50,14 +51,20 @@ internal static class ShapeOperationSmokeTests
     private static void TestSizeDockRotateAndOrdering()
     {
         var f = NewFixture();
+        f.B.LockAspectRatio = -1;
         ShapeOperations.MatchSize(true, false); Equal(f.B.Width, 30, "same width"); Equal(f.B.Height, 8, "same width keeps height");
+        Equal(f.B.LockAspectRatio, -1, "match restores lock");
+        f.B.LockAspectRatio = 0;
         f.B.Width = 10; ShapeOperations.MatchSize(false, true); Equal(f.B.Height, 20, "same height"); Equal(f.B.Width, 10, "same height keeps width");
         ShapeOperations.MatchSize(true, true); Equal(f.B.Width, 30, "same size width"); Equal(f.B.Height, 20, "same size height");
 
         f.App.Select(f.B); f.B.Width = 10; f.B.Height = 8;
+        f.B.LockAspectRatio = -1;
         ShapeOperations.SetDimensions(2m, null); Equal(f.B.Width, 56.6929f, "set width in centimeters", 0.001f); Equal(f.B.Height, 8, "set width keeps height");
         ShapeOperations.SetDimensions(null, 1.5m); Equal(f.B.Height, 42.5197f, "set height in centimeters", 0.001f); Equal(f.B.Width, 56.6929f, "set height keeps width", 0.001f);
 
+        Equal(f.B.LockAspectRatio, -1, "dimensions restore lock");
+        f.B.LockAspectRatio = 0;
         f.B.Width = 10; f.B.Height = 8; f.App.Select(f.B);
         ShapeOperations.Dock(-1, 2); Equal(f.B.Left, 0, "dock left");
         ShapeOperations.Dock(0, 2); Equal(f.B.Left, 45, "dock horizontal center");
@@ -155,19 +162,65 @@ internal static class ShapeOperationSmokeTests
             True(!(bool)fill.GetType().GetProperty("BrushActive").GetValue(fill), "one-shot brush exits");
 
             f.B.Fill.ForeColor.RGB = 1; f.C.Fill.ForeColor.RGB = 2; f.App.Select(f.A);
+            Invoke(pane, "ActivateStyleBrush", fill, StylePart.Fill, false);
             Invoke(pane, "ActivateStyleBrush", fill, StylePart.Fill, true);
             f.App.Select(f.B); Invoke(pane, "UpdateButtonStates");
             f.App.Select(f.C); Invoke(pane, "UpdateButtonStates");
             Equal(f.B.Fill.ForeColor.RGB, 0x123456, "continuous fill first target");
             Equal(f.C.Fill.ForeColor.RGB, 0x123456, "continuous fill second target");
             True((bool)fill.GetType().GetProperty("BrushActive").GetValue(fill), "continuous brush stays active");
-            Invoke(pane, "CancelBrushModes");
+            f.App.Select();
+            Invoke(pane, "UpdateButtonStates");
+            Invoke(fill, "OnClick", EventArgs.Empty);
+            f.C.Fill.ForeColor.RGB = 9;
+            f.App.Select(f.A); Invoke(pane, "UpdateButtonStates");
+            f.App.Select(f.B); f.B.Fill.ForeColor.RGB = 2; Invoke(pane, "UpdateButtonStates");
+            Equal(f.B.Fill.ForeColor.RGB, 2, "click to exit without selection");
+            f.App.Select(f.A);
+            Invoke(pane, "ActivateStyleBrush", fill, StylePart.Fill, false);
+            Invoke(pane, "ActivateStyleBrush", fill, StylePart.Fill, true);
+            f.App.Select();
+            Invoke(pane, "OnBrushKey", 0, (IntPtr)27, IntPtr.Zero);
+            f.App.Select(f.C); Invoke(pane, "UpdateButtonStates");
+            Equal(f.C.Fill.ForeColor.RGB, 9, "short Escape prevents accidental application");
 
             f.B.Fill.ForeColor.RGB = 1; f.App.Select(f.A);
             Invoke(pane, "ToggleSnapshotMode");
             f.App.Select(f.B); Invoke(pane, "ActivateStyleBrush", fill, StylePart.Fill, false);
             Equal(f.B.Fill.ForeColor.RGB, 0x123456, "snapshot fill brush");
+            f.App.Select();
+            Invoke(pane, "ToggleSnapshotMode");
+            True(!(bool)typeof(DesignPane).GetField("_snapshotMode", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(pane), "snapshot exits without selection");
         }
+    }
+
+    private static void TestEditSafety()
+    {
+        var f = NewFixture();
+        f.B.TextFrame.MarginRight = 11;
+        f.C.TextFrame.MarginTop = 13;
+        using (var pane = new DesignPane())
+        {
+            var box = (Control)typeof(DesignPane).GetField("_marginLeft", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pane);
+            var editor = box.Controls.OfType<TextBox>().Single();
+            Invoke(box, "CommitEditor");
+            editor.Text = "invalid"; editor.Modified = true;
+            Invoke(box, "CommitEditor");
+            Equal(f.App.UndoEntries, 0, "unchanged or invalid input does not edit selection");
+            editor.Text = "1"; editor.Modified = true;
+            Invoke(box, "CommitEditor");
+            Invoke(box, "CommitEditor");
+            Equal(f.App.UndoEntries, 1, "Enter followed by blur commits once");
+            Equal(f.B.TextFrame.MarginLeft, 28.34646f, "left margin applied");
+            Equal(f.B.TextFrame.MarginRight, 11, "preserves independent right margin");
+            Equal(f.C.TextFrame.MarginTop, 13, "preserves independent top margin");
+        }
+        f.A.TextFrame.TextRange.Text = "A ";
+        f.B.HasTextFrame = 0;
+        f.C.TextFrame.TextRange.Text = "B";
+        ShapeOperations.CombineText(false);
+        Equal(f.A.TextFrame.TextRange.Text, "A B", "merge preserves spaces");
+        True(f.App.Slide.Shapes.Items.Contains(f.B), "merge preserves mixed-in picture");
     }
 
     private static void TestImageOutputSize()
@@ -320,6 +373,7 @@ public sealed class FakeRange
     public object Group() { GroupCalled = true; return new object(); }
     public object Ungroup() { UngroupCalled = true; return new object(); }
     public void Select() { _select?.Invoke(); }
+    public void ZOrder(int command) { foreach (var shape in _items) shape.ZOrder(command); }
 }
 
 public sealed class FakeShape

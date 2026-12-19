@@ -26,6 +26,7 @@ namespace LeanDesignTools
             _powerPoint = (PowerPoint.Application)application;
             DesignPane.PowerPoint = _powerPoint;
             _powerPoint.WindowActivate += OnWindowActivate;
+            _powerPoint.WindowDeactivate += OnWindowDeactivate;
         }
 
         public void CTPFactoryAvailable(Office.ICTPFactory ctpFactoryInst)
@@ -80,7 +81,14 @@ namespace LeanDesignTools
                 if (pane != null) SavePaneVisible(pane.Visible);
             }
             catch { }
-            try { if (_powerPoint != null) _powerPoint.WindowActivate -= OnWindowActivate; }
+            try
+            {
+                if (_powerPoint != null)
+                {
+                    _powerPoint.WindowActivate -= OnWindowActivate;
+                    _powerPoint.WindowDeactivate -= OnWindowDeactivate;
+                }
+            }
             catch { }
             foreach (var pane in new List<Office.CustomTaskPane>(_taskPanes.Values))
                 try { pane.Delete(); } catch { }
@@ -94,6 +102,13 @@ namespace LeanDesignTools
         public void OnAddInsUpdate(ref Array custom) { }
         public void OnStartupComplete(ref Array custom) { }
         public void OnBeginShutdown(ref Array custom) { }
+
+        private void OnWindowDeactivate(PowerPoint.Presentation presentation, PowerPoint.DocumentWindow window)
+        {
+            try { (GetPane(window, false)?.ContentControl as DesignPane)?.CancelBrushModes(); }
+            catch (COMException) { }
+            catch (InvalidOperationException) { }
+        }
 
         private void OnWindowActivate(PowerPoint.Presentation presentation, PowerPoint.DocumentWindow window)
         {
@@ -124,6 +139,12 @@ namespace LeanDesignTools
                 pane = _ctpFactory.CreateCTP("LeanDesignTools.Pane", "设计工具\u200B", window);
                 _taskPanes[key] = pane;
                 if (pane.ContentControl is DesignPane control)
+                {
+                    pane.VisibleStateChange += changed =>
+                    {
+                        try { if (!changed.Visible) control.CancelBrushModes(); }
+                        catch (COMException) { }
+                    };
                     control.Disposed += (s, e) =>
                     {
                         if (_taskPanes.TryGetValue(key, out var current) && ReferenceEquals(current, pane))
@@ -132,6 +153,7 @@ namespace LeanDesignTools
                             try { pane.Delete(); } catch { }
                         }
                     };
+                }
                 pane.DockPosition = Office.MsoCTPDockPosition.msoCTPDockPositionRight;
                 pane.Width = 205;
                 return pane;

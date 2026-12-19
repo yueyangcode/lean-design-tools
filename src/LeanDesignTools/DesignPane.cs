@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -42,12 +43,18 @@ namespace LeanDesignTools
         private string _styleBrushSourceKey;
         private string _styleBrushLastTargetKey;
         private string _snapshotSourceKey;
-        private bool _escapeWasDown;
+        private readonly Button _exitBrush;
+        private readonly KeyboardProc _brushKeys;
+        private IntPtr _brushHook;
         private int _selectedPage;
         private int _navWheelDelta;
 
-        [DllImport("user32.dll")]
-        private static extern short GetAsyncKeyState(int virtualKey);
+        private delegate IntPtr KeyboardProc(int code, IntPtr key, IntPtr flags);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")] private static extern IntPtr SetWindowsHookEx(int type, KeyboardProc callback, IntPtr module, uint thread);
+        [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
+        [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr key, IntPtr flags);
+        [DllImport("user32.dll")] private static extern short GetKeyState(int key);
 
         public DesignPane()
         {
@@ -66,7 +73,18 @@ namespace LeanDesignTools
             };
             for (var i = 0; i < 3; i++) _nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
             _pageHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+            _brushKeys = OnBrushKey;
+            _exitBrush = new Button
+            {
+                Dock = DockStyle.Bottom, Height = 30, FlatStyle = FlatStyle.Flat, Visible = false,
+                ForeColor = Color.Firebrick, BackColor = Color.FromArgb(255, 240, 239),
+                Cursor = Cursors.Hand, AccessibleName = "退出格式刷"
+            };
+            _exitBrush.FlatAppearance.BorderSize = 0;
+            _exitBrush.Click += (s, e) => CancelBrushModes();
+            _tips.SetToolTip(_exitBrush, "单击或按 Esc 退出格式刷");
             Controls.Add(_pageHost);
+            Controls.Add(_exitBrush);
             Controls.Add(_nav);
             BuildUi();
             SelectPage(0);
@@ -75,7 +93,6 @@ namespace LeanDesignTools
             {
                 _resetScrollTimer.Stop();
                 if (IsDisposed || Disposing) return;
-                Select();
                 foreach (var content in _contents) content.AutoScrollPosition = Point.Empty;
             };
             Load += (s, e) => _resetScrollTimer.Start();
@@ -90,6 +107,7 @@ namespace LeanDesignTools
             if (disposing)
             {
                 // Stop callbacks before base.Dispose releases the child text editors.
+                StopBrushHook();
                 _stateTimer?.Dispose();
                 _resetScrollTimer?.Dispose();
                 _tips.Dispose();
@@ -180,7 +198,9 @@ namespace LeanDesignTools
                 StyleTool("仅刷边框：单击刷一次，双击连续刷", IconKind.StyleLine, StylePart.Line));
             AddTextBoxSection();
             AddMarginSection();
-            AddSection("导出", Tool("导出所选对象（PNG）", IconKind.ExportImage, () => BeginInvoke(new Action(ExportSelectedImage))));
+            AddSection("导出", 2, "导出所选对象或幻灯片",
+                Tool("导出所选对象（PNG）", IconKind.ExportImage, () => BeginInvoke(new Action(ExportSelectedImage))),
+                Tool("另存所选幻灯片（PPTX）", IconKind.ExportSlides, () => BeginInvoke(new Action(ExportSelectedSlides)), 0));
         }
 
         private void BeginPage(string title)
@@ -259,17 +279,27 @@ namespace LeanDesignTools
 
         private void ToggleSnapshotMode()
         {
+            if (_snapshotMode) { CancelBrushModes(); return; }
             var key = ShapeOperations.SingleSelectionKey();
-            if (_snapshotMode && key == _snapshotSourceKey) { CancelBrushModes(); return; }
+            if (key == null) return;
             if (!ShapeOperations.CaptureStyle()) return;
             CancelBrushModes();
             _snapshotMode = true;
             _snapshotSourceKey = key;
             _snapshotButton.BrushActive = true;
+            ShowBrushStatus("已吸取样式");
         }
 
         private void ActivateStyleBrush(ToolButton button, StylePart part, bool continuous)
         {
+            if (_styleBrushButton == button)
+            {
+                if (!continuous) { CancelBrushModes(); return; }
+                _styleBrushContinuous = true;
+                ShowBrushStatus(button.AccessibleName.Split('：')[0] + " · 连续刷");
+                return;
+            }
+            if (continuous) return; // Only the first click captures a source or applies a multi-selection.
             if (ShapeOperations.SelectionCount() >= 2)
             {
                 CancelBrushModes();
@@ -278,16 +308,10 @@ namespace LeanDesignTools
             }
 
             var key = ShapeOperations.SingleSelectionKey();
-            if (key == null) { ShapeOperations.ApplyStyle(part); return; }
+            if (key == null) return;
             if (_snapshotMode && key != _snapshotSourceKey)
             {
                 ShapeOperations.ApplyCapturedStyle(part);
-                return;
-            }
-            if (_styleBrushButton == button)
-            {
-                if (continuous) { _styleBrushContinuous = true; return; }
-                CancelStyleBrush();
                 return;
             }
             if (!ShapeOperations.CaptureStyle()) return;
@@ -299,6 +323,40 @@ namespace LeanDesignTools
             _styleBrushSourceKey = key;
             _styleBrushLastTargetKey = null;
             button.BrushActive = true;
+            ShowBrushStatus(button.AccessibleName.Split('：')[0] + " · 刷一次");
+        }
+
+        private void ShowBrushStatus(string status)
+        {
+            _exitBrush.Text = status + "    退出 ×";
+            _exitBrush.Visible = true;
+            // PowerPoint handles slide keystrokes outside the pane's WinForms message loop.
+            if (_brushHook == IntPtr.Zero)
+                _brushHook = SetWindowsHookEx(2 /* WH_KEYBOARD */, _brushKeys, IntPtr.Zero, GetCurrentThreadId());
+            if (_brushHook == IntPtr.Zero)
+            {
+                CancelBrushModes();
+                MessageBox.Show("无法启用 Esc 退出，已取消格式刷。", "设计工具");
+            }
+        }
+
+        private IntPtr OnBrushKey(int code, IntPtr key, IntPtr flags)
+        {
+            if (code == 0 && (flags.ToInt64() & 0x80000000L) == 0)
+            {
+                var k = (Keys)key.ToInt32();
+                if (k == Keys.Escape || ((k == Keys.C || k == Keys.X || k == Keys.V || k == Keys.D)
+                    && GetKeyState((int)Keys.ControlKey) < 0))
+                    CancelBrushModes();
+            }
+            return CallNextHookEx(IntPtr.Zero, code, key, flags);
+        }
+
+        private void StopBrushHook()
+        {
+            if (_brushHook == IntPtr.Zero) return;
+            UnhookWindowsHookEx(_brushHook);
+            _brushHook = IntPtr.Zero;
         }
 
         private void ApplyArmedStyleBrush()
@@ -306,27 +364,25 @@ namespace LeanDesignTools
             if (!_styleBrushPart.HasValue) return;
             var key = ShapeOperations.SingleSelectionKey();
             if (key == null || key == _styleBrushSourceKey || key == _styleBrushLastTargetKey) return;
-            if (!ShapeOperations.ApplyCapturedStyle(_styleBrushPart.Value)) return;
             _styleBrushLastTargetKey = key;
-            if (!_styleBrushContinuous) CancelStyleBrush();
+            if (!ShapeOperations.ApplyCapturedStyle(_styleBrushPart.Value) || !_styleBrushContinuous)
+                CancelBrushModes();
         }
 
-        private void CancelStyleBrush()
+        internal void CancelBrushModes()
         {
+            StopBrushHook();
+            if (IsDisposed || Disposing) return;
             if (_styleBrushButton != null) _styleBrushButton.BrushActive = false;
             _styleBrushButton = null;
             _styleBrushPart = null;
             _styleBrushContinuous = false;
             _styleBrushSourceKey = null;
             _styleBrushLastTargetKey = null;
-        }
-
-        private void CancelBrushModes()
-        {
-            CancelStyleBrush();
             _snapshotMode = false;
             _snapshotSourceKey = null;
             if (_snapshotButton != null) _snapshotButton.BrushActive = false;
+            _exitBrush.Visible = false;
         }
 
         private void AddSection(string title, params ToolButton[] buttons)
@@ -390,6 +446,36 @@ namespace LeanDesignTools
             panel.Controls.Add(separator);
             separator.BringToFront();
             _content.Controls.Add(panel);
+        }
+
+        private void ExportSelectedSlides()
+        {
+            try
+            {
+                CancelBrushModes();
+                dynamic window = PowerPoint.ActiveWindow;
+                dynamic source = window.Presentation;
+                if ((int)source.Slides.Count == 0) throw new InvalidOperationException("请先选择要导出的幻灯片。");
+                int[] pages = SlideExporter.SelectedPages(window);
+                string folder = source.Path;
+                string name = Path.GetFileNameWithoutExtension((string)source.Name);
+                string suffix = pages.Length == 1 ? $"第{pages[0]}页" : $"所选{pages.Length}页";
+                using (var save = new SaveFileDialog
+                {
+                    Title = $"另存所选幻灯片（{suffix}）",
+                    Filter = "PowerPoint 演示文稿 (*.pptx)|*.pptx",
+                    DefaultExt = "pptx", AddExtension = true, OverwritePrompt = true, RestoreDirectory = true,
+                    InitialDirectory = Directory.Exists(folder) ? folder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    FileName = name + "-" + suffix + ".pptx"
+                })
+                {
+                    if (save.ShowDialog(this) != DialogResult.OK) return;
+                    UseWaitCursor = true;
+                    try { SlideExporter.Export(source, pages, save.FileName); }
+                    finally { UseWaitCursor = false; }
+                }
+            }
+            catch (Exception ex) { ShowError("导出幻灯片失败", ex); }
         }
 
         private void ExportSelectedImage()
@@ -463,7 +549,7 @@ namespace LeanDesignTools
             _fitShapeMode = ModeRadio("根据文字", "自动调整文本框大小适应文字", () => ShapeOperations.SetTextBoxMode(1));
             _shrinkMode = ModeRadio("溢出缩排", "自动调整文字大小适应文本框", () => ShapeOperations.SetTextBoxMode(2));
             _wordWrap = new AccentCheckBox { Text = "自动换行", Dock = DockStyle.Fill, ForeColor = Color.FromArgb(100, 100, 100), Margin = new Padding(2, 1, 0, 0) };
-            _wordWrap.CheckedChanged += (s, e) => { if (_wordWrap.Focused) ShapeOperations.SetWordWrap(_wordWrap.Checked); };
+            _wordWrap.Click += (s, e) => ShapeOperations.SetWordWrap(_wordWrap.Checked);
             _tips.SetToolTip(_wordWrap, "切换文本框自动换行");
             _shapeControls.Add(_wordWrap);
             grid.Controls.Add(_freeMode); grid.Controls.Add(_fitShapeMode); grid.Controls.Add(_shrinkMode); grid.Controls.Add(_wordWrap);
@@ -502,7 +588,9 @@ namespace LeanDesignTools
         private CentimeterBox MarginBox(string name, decimal value)
         {
             var box = new CentimeterBox { DecimalPlaces = 2, Increment = 0.05m, Minimum = 0, Maximum = 10, Value = value, Width = 74, Tag = name, AccessibleName = name + "边距（厘米）" };
-            box.ValueCommitted += (s, e) => ApplyMargins();
+            box.ValueCommitted += (s, e) => ShapeOperations.SetMargins(
+                box == _marginLeft ? (decimal?)box.Value : null, box == _marginRight ? (decimal?)box.Value : null,
+                box == _marginTop ? (decimal?)box.Value : null, box == _marginBottom ? (decimal?)box.Value : null);
             _shapeControls.Add(box);
             _tips.SetToolTip(box, name + "边距（厘米）");
             _tips.SetToolTip(box.Editor, name + "边距（厘米）");
@@ -541,9 +629,6 @@ namespace LeanDesignTools
         private void UpdateButtonStates()
         {
             if (IsDisposed || Disposing) return;
-            var escapeDown = (GetAsyncKeyState(0x1B) & 0x8000) != 0;
-            if (escapeDown && !_escapeWasDown && (_styleBrushPart.HasValue || _snapshotMode)) CancelBrushModes();
-            _escapeWasDown = escapeDown;
             var count = 0;
             dynamic firstShape = null;
             try
@@ -557,7 +642,8 @@ namespace LeanDesignTools
                 }
             }
             catch { }
-            foreach (var tool in _tools) tool.Available = count >= tool.MinimumSelection;
+            foreach (var tool in _tools)
+                tool.Available = tool.BrushActive || (tool == _snapshotButton ? count == 1 : count >= tool.MinimumSelection);
             var hasTextFrame = false;
             try { hasTextFrame = firstShape != null && (int)firstShape.HasTextFrame != 0; }
             catch { }
@@ -574,8 +660,12 @@ namespace LeanDesignTools
             if (firstShape != null && !_objectWidth.ContainsFocus && !_objectHeight.ContainsFocus)
             {
                 const decimal centimetersPerPoint = 0.035277778m;
-                SetDimensionDisplay(_objectWidth, (decimal)(float)firstShape.Width * centimetersPerPoint);
-                SetDimensionDisplay(_objectHeight, (decimal)(float)firstShape.Height * centimetersPerPoint);
+                try
+                {
+                    SetDimensionDisplay(_objectWidth, (decimal)(float)firstShape.Width * centimetersPerPoint);
+                    SetDimensionDisplay(_objectHeight, (decimal)(float)firstShape.Height * centimetersPerPoint);
+                }
+                catch (COMException) { return; } // Selection disappeared during refresh.
             }
             if (hasTextFrame) SyncTextBoxState(firstShape);
             ApplyArmedStyleBrush();
@@ -799,17 +889,25 @@ namespace LeanDesignTools
         private void CommitEditor()
         {
             if (IsDisposed || Disposing || _editor.IsDisposed || !Available) return;
-            decimal parsed;
+            if (!_editor.Modified) return;
             var text = _editor.Text.Replace("cm", string.Empty).Trim();
-            if (decimal.TryParse(text, out parsed)) Value = parsed;
-            else UpdateText();
+            if (!decimal.TryParse(text, System.Globalization.NumberStyles.AllowDecimalPoint,
+                System.Globalization.CultureInfo.CurrentCulture, out var parsed) || parsed < Minimum || parsed > Maximum)
+            {
+                UpdateText();
+                return;
+            }
+            Value = parsed;
             ValueCommitted?.Invoke(this, EventArgs.Empty);
         }
 
         private void UpdateText()
         {
             if (_editor != null && !_editor.IsDisposed && !IsDisposed && !Disposing)
+            {
                 _editor.Text = Value.ToString("F" + DecimalPlaces) + " cm";
+                _editor.Modified = false;
+            }
         }
     }
 
