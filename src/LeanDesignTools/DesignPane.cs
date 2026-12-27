@@ -131,7 +131,7 @@ namespace LeanDesignTools
                 Tool("水平分布", IconKind.DistributeH, () => ShapeOperations.Distribute(true), 3),
                 Tool("垂直分布", IconKind.DistributeV, () => ShapeOperations.Distribute(false), 3));
 
-            AddSection("大小",
+            AddSection("大小", "图片等宽、等高或铺满时按比例缩放，等大时匹配宽和高",
                 Tool("等宽", IconKind.SameWidth, () => ShapeOperations.MatchSize(true, false), 2),
                 Tool("等高", IconKind.SameHeight, () => ShapeOperations.MatchSize(false, true), 2),
                 Tool("等大", IconKind.SameSize, () => ShapeOperations.MatchSize(true, true), 2),
@@ -517,8 +517,9 @@ namespace LeanDesignTools
         {
             var box = new CentimeterBox { DecimalPlaces = 2, Increment = 0.1m, Minimum = 0.01m, Maximum = 1000m, Value = 1m, Tag = name, AccessibleName = name + "度（厘米）" };
             box.ValueCommitted += (s, e) => ShapeOperations.SetDimensions(width ? (decimal?)box.Value : null, width ? null : (decimal?)box.Value);
-            _tips.SetToolTip(box, name + "度（厘米）");
-            _tips.SetToolTip(box.Editor, name + "度（厘米）");
+            var tip = name + "度（厘米），图片按比例缩放";
+            _tips.SetToolTip(box, tip);
+            _tips.SetToolTip(box.Editor, tip);
             return box;
         }
 
@@ -657,13 +658,15 @@ namespace LeanDesignTools
             _marginRight.Available = hasTextFrame;
             _marginTop.Available = hasTextFrame;
             _marginBottom.Available = hasTextFrame;
-            if (firstShape != null && !_objectWidth.ContainsFocus && !_objectHeight.ContainsFocus)
+            if (firstShape != null)
             {
                 const decimal centimetersPerPoint = 0.035277778m;
                 try
                 {
-                    SetDimensionDisplay(_objectWidth, (decimal)(float)firstShape.Width * centimetersPerPoint);
-                    SetDimensionDisplay(_objectHeight, (decimal)(float)firstShape.Height * centimetersPerPoint);
+                    if (!_objectWidth.ContainsFocus)
+                        SetDimensionDisplay(_objectWidth, (decimal)(float)firstShape.Width * centimetersPerPoint);
+                    if (!_objectHeight.ContainsFocus)
+                        SetDimensionDisplay(_objectHeight, (decimal)(float)firstShape.Height * centimetersPerPoint);
                 }
                 catch (COMException) { return; } // Selection disappeared during refresh.
             }

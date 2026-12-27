@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
+using Microsoft.Office.Core;
 
 namespace LeanDesignTools
 {
@@ -71,12 +72,10 @@ namespace LeanDesignTools
         public static void MatchSize(bool width, bool height) => Run((app, range) =>
         {
             dynamic anchor = range.Item(1);
+            float? targetWidth = width ? (float)anchor.Width : (float?)null;
+            float? targetHeight = height ? (float)anchor.Height : (float?)null;
             for (var i = 2; i <= (int)range.Count; i++)
-            {
-                dynamic item = range.Item(i);
-                if (width) SetIndependentDimension(item, anchor.Width, true);
-                if (height) SetIndependentDimension(item, anchor.Height, false);
-            }
+                Resize(range.Item(i), targetWidth, targetHeight);
         }, 2);
 
         public static void SetDimensions(decimal? widthCm, decimal? heightCm)
@@ -84,12 +83,10 @@ namespace LeanDesignTools
             const float pointsPerCentimeter = 28.3464567f;
             Run((app, range) =>
             {
+                var width = (float?)widthCm * pointsPerCentimeter;
+                var height = (float?)heightCm * pointsPerCentimeter;
                 for (var i = 1; i <= (int)range.Count; i++)
-                {
-                    dynamic shape = range.Item(i);
-                    if (widthCm.HasValue) SetIndependentDimension(shape, (float)widthCm.Value * pointsPerCentimeter, true);
-                    if (heightCm.HasValue) SetIndependentDimension(shape, (float)heightCm.Value * pointsPerCentimeter, false);
-                }
+                    Resize(range.Item(i), width, height);
             });
         }
 
@@ -116,7 +113,8 @@ namespace LeanDesignTools
             for (var i = 1; i <= (int)range.Count; i++)
             {
                 dynamic shape = range.Item(i);
-                SetIndependentDimension(shape, horizontal ? slideWidth : slideHeight, horizontal);
+                if (horizontal) Resize(shape, slideWidth, null);
+                else Resize(shape, null, slideHeight);
                 if (horizontal) shape.Left = 0f; else shape.Top = 0f;
             }
         });
@@ -439,10 +437,10 @@ namespace LeanDesignTools
                 switch (part)
                 {
                     case StylePart.Width:
-                        SetIndependentDimension(shape, style.Width, true);
+                        Resize(shape, style.Width, null, false);
                         return true;
                     case StylePart.Height:
-                        SetIndependentDimension(shape, style.Height, false);
+                        Resize(shape, null, style.Height, false);
                         return true;
                     case StylePart.Position:
                         shape.Left = style.Left;
@@ -473,12 +471,29 @@ namespace LeanDesignTools
             catch { return false; }
         }
 
-        private static void SetIndependentDimension(dynamic shape, float value, bool width)
+        private static bool IsPicture(dynamic shape)
         {
+            var type = (MsoShapeType)(int)shape.Type;
+            if (type == MsoShapeType.msoPlaceholder)
+                type = (MsoShapeType)(int)shape.PlaceholderFormat.ContainedType;
+            // The Office 15 PIA predates msoGraphic (28) and msoLinkedGraphic (29).
+            return type == MsoShapeType.msoPicture || type == MsoShapeType.msoLinkedPicture ||
+                (int)type == 28 || (int)type == 29;
+        }
+
+        private static void Resize(dynamic shape, float? width, float? height, bool scalePictures = true)
+        {
+            if (!width.HasValue && !height.HasValue) return;
+            bool proportional = scalePictures && width.HasValue != height.HasValue && IsPicture(shape);
             var locked = (int)shape.LockAspectRatio;
-            if (locked != 0) shape.LockAspectRatio = 0;
-            try { if (width) shape.Width = value; else shape.Height = value; }
-            finally { if (locked != 0) shape.LockAspectRatio = locked; }
+            int desired = proportional ? -1 : 0;
+            if (locked != desired) shape.LockAspectRatio = desired;
+            try
+            {
+                if (width.HasValue) shape.Width = width.Value;
+                if (height.HasValue) shape.Height = height.Value;
+            }
+            finally { if (locked != desired) shape.LockAspectRatio = locked; }
         }
 
         private static bool SupportsCorner(dynamic shape)

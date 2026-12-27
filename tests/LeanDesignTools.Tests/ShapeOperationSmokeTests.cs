@@ -11,6 +11,7 @@ internal static class ShapeOperationSmokeTests
     {
         TestAlignmentAndDistribution();
         TestSizeDockRotateAndOrdering();
+        TestPictureScaling();
         TestSelectionVectorAndStyleBrush();
         TestStyleBrushInteraction();
         TestEditSafety();
@@ -84,6 +85,40 @@ internal static class ShapeOperationSmokeTests
 
         f.App.Select(f.A, f.B); var groupedRange = f.App.Selection.ShapeRange; ShapeOperations.Group(); True(groupedRange.GroupCalled, "group");
         f.App.Select(f.A); var ungroupedRange = f.App.Selection.ShapeRange; ShapeOperations.Ungroup(); True(ungroupedRange.UngroupCalled, "ungroup");
+    }
+
+    private static void TestPictureScaling()
+    {
+        var f = NewFixture();
+        f.B.Type = 13;
+        f.C.Type = 11;
+        f.C.LockAspectRatio = -1;
+        ShapeOperations.MatchSize(true, false);
+        Equal(f.B.Width, 30, "picture matches width");
+        Equal(f.B.Height, 24, "unlocked picture keeps ratio");
+        Equal(f.C.Height, 15, "linked picture keeps its own ratio");
+        Equal(f.B.LockAspectRatio, 0, "picture remains unlocked");
+        ShapeOperations.MatchSize(false, true);
+        Equal(f.B.Width, 25, "picture scales to height");
+        Equal(f.C.Width, 40, "linked picture scales to height");
+        f.App.Select(f.A, f.C);
+        ShapeOperations.MatchSize(true, true);
+        Equal(f.C.Width, 30, "exact size width");
+        Equal(f.C.Height, 20, "exact size height");
+        Equal(f.C.LockAspectRatio, -1, "exact size restores lock");
+        f.App.Select(f.B);
+        ShapeOperations.SetDimensions(2m, null);
+        Equal(f.B.Height, 45.35433f, "cm width scales height", 0.001f);
+        ShapeOperations.SetDimensions(null, 2m);
+        Equal(f.B.Width, 70.86614f, "cm height scales width", 0.001f);
+        ShapeOperations.Stretch(true);
+        Equal(f.B.Height, 80, "horizontal fill scales height", 0.001f);
+        f.App.Select(f.C);
+        ShapeOperations.Stretch(false);
+        Equal(f.C.Width, 120, "vertical fill scales width", 0.001f);
+        f.App.Select(f.A, f.C);
+        ShapeOperations.ApplyStyle(StylePart.Width);
+        Equal(f.C.Height, 80, "picture brush still copies width only");
     }
 
     private static void TestSelectionVectorAndStyleBrush()
@@ -387,6 +422,7 @@ public sealed class FakeShape
     public float Height { get => _height; set { if (LockAspectRatio != 0 && _height != 0) _width *= value / _height; _height = value; } }
     public float Rotation { get; set; }
     public int LockAspectRatio { get; set; }
+    public int Type { get; set; } = 1;
     public int AutoShapeType { get; set; } = 5;
     public int HasTextFrame { get; set; } = -1;
     public int LastFlip { get; private set; } = -1;
